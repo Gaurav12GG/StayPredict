@@ -1,95 +1,56 @@
 
 from pathlib import Path
-
 import joblib
 import pandas as pd
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # --------------------------------------------------
-# LOAD TRAINED MODEL AND THRESHOLD
+# PATHS
 # --------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_DIR = BASE_DIR / "models"
 
-model = joblib.load(
-    MODEL_DIR / "hotel_cancellation_rf_pipeline.pkl"
-)
-
-threshold = float(
-    joblib.load(MODEL_DIR / "hotel_cancellation_threshold.pkl")
-)
-
-# --------------------------------------------------
-# ANALYTICS DATASET
-# --------------------------------------------------
-
+MODEL_PATH = BASE_DIR / "models" / "hotel_cancellation_rf_pipeline.pkl"
+THRESHOLD_PATH = BASE_DIR / "models" / "hotel_cancellation_threshold.pkl"
 DATASET_PATH = BASE_DIR / "Code" / "hotel_bookings.xls"
 
+
+# --------------------------------------------------
+# LOAD MODEL AND THRESHOLD
+# --------------------------------------------------
+
+model = joblib.load(MODEL_PATH)
+threshold = joblib.load(THRESHOLD_PATH)
+
+# Dataset file contains CSV data despite .xls extension
 analytics_df = pd.read_csv(DATASET_PATH)
 
 
 # --------------------------------------------------
-# INPUT SCHEMA - 31 MODEL FEATURES
-# --------------------------------------------------
-
-class BookingInput(BaseModel):
-
-    hotel: str
-    lead_time: int
-    arrival_date_year: int
-    arrival_date_month: str
-    arrival_date_week_number: int
-    arrival_date_day_of_month: int
-    stays_in_weekend_nights: int
-    stays_in_week_nights: int
-    adults: int
-    children: float
-    babies: int
-    meal: str
-    country: str
-    market_segment: str
-    distribution_channel: str
-    is_repeated_guest: int
-    previous_cancellations: int
-    previous_bookings_not_canceled: int
-    reserved_room_type: str
-    assigned_room_type: str
-    booking_changes: int
-    deposit_type: str
-    agent: int
-    days_in_waiting_list: int
-    customer_type: str
-    adr: float
-    required_car_parking_spaces: int
-    total_of_special_requests: int
-    Stay: int
-    Total_Guests: float
-    Family_Booking: int
-
-
-# --------------------------------------------------
-# FASTAPI APPLICATION
+# FASTAPI APP
 # --------------------------------------------------
 
 app = FastAPI(
-    title="Hotel Booking Cancellation Prediction API",
-    description="Machine Learning API using Random Forest",
+    title="StayPredict API",
+    description="Hotel Booking Cancellation Prediction API",
     version="1.0.0"
 )
 
 
 # --------------------------------------------------
-# CORS CONFIGURATION - REACT FRONTEND
+# CORS CONFIGURATION
 # --------------------------------------------------
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "https://stay-predict.vercel.app"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -97,7 +58,56 @@ app.add_middleware(
 
 
 # --------------------------------------------------
-# HOME ROUTE
+# INPUT SCHEMA
+# --------------------------------------------------
+
+class BookingInput(BaseModel):
+
+    hotel: str
+    lead_time: int
+
+    arrival_date_year: int
+    arrival_date_month: str
+    arrival_date_week_number: int
+    arrival_date_day_of_month: int
+
+    stays_in_weekend_nights: int
+    stays_in_week_nights: int
+
+    adults: int
+    children: float
+    babies: int
+
+    meal: str
+    country: str
+    market_segment: str
+    distribution_channel: str
+
+    is_repeated_guest: int
+    previous_cancellations: int
+    previous_bookings_not_canceled: int
+
+    reserved_room_type: str
+    assigned_room_type: str
+
+    booking_changes: int
+    deposit_type: str
+    agent: float
+    days_in_waiting_list: int
+
+    customer_type: str
+    adr: float
+
+    required_car_parking_spaces: int
+    total_of_special_requests: int
+
+    Stay: int
+    Total_Guests: int
+    Family_Booking: int
+
+
+# --------------------------------------------------
+# HOME
 # --------------------------------------------------
 
 @app.get("/")
@@ -116,121 +126,33 @@ def home():
 # --------------------------------------------------
 
 @app.get("/health")
-def health_check():
+def health():
 
     return {
         "status": "healthy",
-        "model_loaded": model is not None
+        "model_loaded": model is not None,
+        "dataset_loaded": analytics_df is not None
     }
 
 
 # --------------------------------------------------
-# PREDICTION ENDPOINT
+# SINGLE BOOKING PREDICTION
 # --------------------------------------------------
 
 @app.post("/predict")
 def predict_cancellation(booking: BookingInput):
 
-    # Convert booking input into DataFrame
-    input_data = pd.DataFrame(
-        [booking.model_dump()]
-    )
+    try:
 
-    # Predict cancellation probability
-    probability = float(
-        model.predict_proba(input_data)[0][1]
-    )
+        input_df = pd.DataFrame([booking.model_dump()])
 
-    # Apply selected threshold
-    prediction = int(probability >= threshold)
+        probabilities = model.predict_proba(input_df)[0]
 
-    # Return prediction result
-    return {
-        "prediction": prediction,
+        cancellation_probability = float(probabilities[1])
 
-        "result": (
-            "Cancellation Likely"
-            if prediction == 1
-            else "Cancellation Unlikely"
-        ),
+        prediction = int(cancellation_probability >= threshold)
 
-        "cancellation_probability": round(
-            probability, 4
-        ),
-
-        "threshold": threshold
-    }
-# --------------------------------------------------
-# ANALYTICS DASHBOARD
-# --------------------------------------------------
-
-@app.get("/analytics")
-def get_analytics():
-
-    df = analytics_df.copy()
-
-    total_bookings = len(df)
-    cancelled = int(df["is_canceled"].sum())
-    not_cancelled = total_bookings - cancelled
-
-    cancellation_rate = (
-        cancelled / total_bookings * 100
-        if total_bookings else 0
-    )
-
-    def group_analysis(column):
-
-        grouped = (
-            df.groupby(column, dropna=False)["is_canceled"]
-            .mean()
-            .mul(100)
-            .round(2)
-            .reset_index()
-        )
-
-        grouped.columns = ["category", "cancellation_rate"]
-
-        return grouped.fillna("Unknown").to_dict(orient="records")
-
-    return {
-        "total_bookings": total_bookings,
-        "cancelled_bookings": cancelled,
-        "not_cancelled_bookings": not_cancelled,
-        "cancellation_rate": round(cancellation_rate, 2),
-
-        "by_hotel": group_analysis("hotel"),
-        "by_month": group_analysis("arrival_date_month"),
-        "by_market_segment": group_analysis("market_segment"),
-        "by_deposit_type": group_analysis("deposit_type"),
-    }
-
-
-# --------------------------------------------------
-# BULK PREDICTION
-# --------------------------------------------------
-
-@app.post("/predict/batch")
-def predict_batch(bookings: list[BookingInput]):
-
-    if not bookings:
-        return {"predictions": [], "total": 0}
-
-    if len(bookings) > 5000:
-        return {"error": "Maximum 5000 bookings allowed."}
-
-    df = pd.DataFrame([
-        booking.model_dump() for booking in bookings
-    ])
-
-    probabilities = model.predict_proba(df)[:, 1]
-
-    predictions = []
-
-    for probability in probabilities:
-
-        prediction = int(probability >= threshold)
-
-        predictions.append({
+        return {
             "prediction": prediction,
             "result": (
                 "Cancellation Likely"
@@ -238,12 +160,150 @@ def predict_batch(bookings: list[BookingInput]):
                 else "Cancellation Unlikely"
             ),
             "cancellation_probability": round(
-                float(probability), 4
+                cancellation_probability, 4
             ),
             "threshold": threshold
-        })
+        }
 
-    return {
-        "total": len(predictions),
-        "predictions": predictions
-    }
+    except Exception as e:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
+
+
+# --------------------------------------------------
+# ANALYTICS DASHBOARD
+# --------------------------------------------------
+
+@app.get("/analytics")
+def get_analytics():
+
+    try:
+
+        total_bookings = int(len(analytics_df))
+
+        cancelled_bookings = int(
+            analytics_df["is_canceled"].sum()
+        )
+
+        not_cancelled_bookings = (
+            total_bookings - cancelled_bookings
+        )
+
+        cancellation_rate = (
+            cancelled_bookings / total_bookings * 100
+            if total_bookings > 0 else 0
+        )
+
+        by_hotel = (
+            analytics_df.groupby("hotel")["is_canceled"]
+            .mean()
+            .mul(100)
+            .round(2)
+            .to_dict()
+        )
+
+        by_month = (
+            analytics_df.groupby("arrival_date_month")["is_canceled"]
+            .mean()
+            .mul(100)
+            .round(2)
+            .to_dict()
+        )
+
+        by_market_segment = (
+            analytics_df.groupby("market_segment")["is_canceled"]
+            .mean()
+            .mul(100)
+            .round(2)
+            .to_dict()
+        )
+
+        by_deposit_type = (
+            analytics_df.groupby("deposit_type")["is_canceled"]
+            .mean()
+            .mul(100)
+            .round(2)
+            .to_dict()
+        )
+
+        return {
+            "total_bookings": total_bookings,
+            "cancelled_bookings": cancelled_bookings,
+            "not_cancelled_bookings": not_cancelled_bookings,
+            "cancellation_rate": round(cancellation_rate, 2),
+            "by_hotel": by_hotel,
+            "by_month": by_month,
+            "by_market_segment": by_market_segment,
+            "by_deposit_type": by_deposit_type
+        }
+
+    except Exception as e:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
+
+
+# --------------------------------------------------
+# BULK CSV PREDICTION
+# --------------------------------------------------
+
+@app.post("/predict/batch")
+def predict_batch(bookings: list[BookingInput]):
+
+    try:
+
+        if len(bookings) == 0:
+
+            raise HTTPException(
+                status_code=400,
+                detail="No bookings provided"
+            )
+
+        if len(bookings) > 5000:
+
+            raise HTTPException(
+                status_code=400,
+                detail="Maximum 5000 bookings allowed"
+            )
+
+        input_df = pd.DataFrame(
+            [booking.model_dump() for booking in bookings]
+        )
+
+        probabilities = model.predict_proba(input_df)[:, 1]
+
+        results = []
+
+        for probability in probabilities:
+
+            prediction = int(probability >= threshold)
+
+            results.append({
+                "prediction": prediction,
+                "result": (
+                    "Cancellation Likely"
+                    if prediction == 1
+                    else "Cancellation Unlikely"
+                ),
+                "cancellation_probability": round(
+                    float(probability), 4
+                ),
+                "threshold": threshold
+            })
+
+        return results
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
