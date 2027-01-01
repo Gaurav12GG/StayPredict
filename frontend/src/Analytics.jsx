@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 
 import {
@@ -21,9 +20,6 @@ export default function Analytics() {
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        setLoading(true);
-        setError("");
-
         const response = await fetch(`${API}/analytics`);
 
         if (!response.ok) {
@@ -33,7 +29,7 @@ export default function Analytics() {
         const result = await response.json();
         setData(result);
       } catch (err) {
-        setError(err.message || "Unable to fetch analytics data");
+        setError(err.message || "Unable to fetch analytics");
       } finally {
         setLoading(false);
       }
@@ -67,22 +63,29 @@ export default function Analytics() {
 
   if (!data) return null;
 
+  // Convert backend objects into chart arrays
+  const convertChartData = (obj) =>
+    Object.entries(obj || {}).map(([category, rate]) => ({
+      category,
+      cancellation_rate: Number(rate),
+    }));
+
   const charts = [
     {
       title: "Cancellation by Hotel",
-      data: data.by_hotel || [],
+      data: convertChartData(data.by_hotel),
     },
     {
       title: "Cancellation by Month",
-      data: data.by_month || [],
+      data: convertChartData(data.by_month),
     },
     {
       title: "Cancellation by Market Segment",
-      data: data.by_market_segment || [],
+      data: convertChartData(data.by_market_segment),
     },
     {
       title: "Cancellation by Deposit Type",
-      data: data.by_deposit_type || [],
+      data: convertChartData(data.by_deposit_type),
     },
   ];
 
@@ -95,6 +98,8 @@ export default function Analytics() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-7 px-5 py-10">
+
+      {/* Dashboard Heading */}
       <div>
         <p className="text-sm font-semibold text-cyan-400">
           HOTEL INSIGHTS
@@ -109,6 +114,7 @@ export default function Analytics() {
         </p>
       </div>
 
+      {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map(([title, value]) => (
           <div
@@ -126,6 +132,7 @@ export default function Analytics() {
         ))}
       </div>
 
+      {/* Charts */}
       <div className="grid gap-5 lg:grid-cols-2">
         {charts.map((chart) => (
           <div
@@ -136,12 +143,17 @@ export default function Analytics() {
               {chart.title}
             </h3>
 
-            <div className="h-72">
+            <div className="h-72 w-full">
               {chart.data.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={chart.data}
-                    margin={{ bottom: 35 }}
+                    margin={{
+                      top: 10,
+                      right: 10,
+                      left: 0,
+                      bottom: 35,
+                    }}
                   >
                     <CartesianGrid
                       strokeDasharray="3 3"
@@ -155,22 +167,26 @@ export default function Analytics() {
                       textAnchor="end"
                       interval={0}
                       fontSize={10}
+                      height={65}
                     />
 
                     <YAxis
                       stroke="#94a3b8"
                       fontSize={11}
+                      domain={[0, 100]}
+                      tickFormatter={(value) => `${value}%`}
                     />
 
                     <Tooltip
                       formatter={(value) => [
-                        `${value}%`,
-                        "Cancellation rate",
+                        `${Number(value).toFixed(2)}%`,
+                        "Cancellation Rate",
                       ]}
                       contentStyle={{
                         background: "#0d1729",
                         border: "1px solid #334155",
                         borderRadius: "10px",
+                        color: "#fff",
                       }}
                     />
 
